@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+{% block title %}{{ shipment.tracking_id }}{% endblock %}
+{% block page_title %}Shipment {{ shipment.tracking_id }}{% endblock %}
+{% block page_subtitle %}{{ shipment.product_name }} ({{ shipment.quantity }} {{ shipment.unit }}){% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('shipments_list', edit=shipment.id) }}" class="btn btn-secondary">Edit Shipment</a>
+<a href="{{ url_for('shipments_list') }}" class="btn btn-secondary">&larr; Back to Shipments</a>
+{% endblock %}
+
+{% block content %}
+{% set active_shipment_alerts = alerts | selectattr('status', 'equalto', 'Active') | list %}
+{% if active_shipment_alerts %}
+<div class="alert-banner {% if active_shipment_alerts | selectattr('severity', 'equalto', 'Critical') | list %}danger{% else %}warning{% endif %}">
+  <strong>Immediate Attention Required:</strong>
+  {% for aa in active_shipment_alerts %}
+    {{ aa.message }}{% if not loop.last %} | {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="kpi-grid kpi-grid-4">
+  <div class="kpi-card">
+    <div class="kpi-label">Shipment Status</div>
+    <div class="kpi-value" style="font-size: 20px;">{{ shipment.status }}</div>
+    <div class="kpi-note">{{ shipment.current_location }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Current Temperature</div>
+    {% if latest_reading %}
+      {% set temp_bad = latest_reading.temperature < shipment.min_temp or latest_reading.temperature > shipment.max_temp %}
+      <div class="kpi-value {% if temp_bad %}danger{% else %}success{% endif %}">
+        {{ "%.1f"|format(latest_reading.temperature) }}°C
+      </div>
+      <div class="kpi-note">Limit: {{ "%.1f"|format(shipment.min_temp) }}°C to {{ "%.1f"|format(shipment.max_temp) }}°C</div>
+    {% else %}
+      <div class="kpi-value">--</div>
+      <div class="kpi-note">No readings recorded</div>
+    {% endif %}
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Current Humidity</div>
+    {% if latest_reading %}
+      {% set hum_bad = latest_reading.humidity < shipment.min_humidity or latest_reading.humidity > shipment.max_humidity %}
+      <div class="kpi-value {% if hum_bad %}danger{% else %}success{% endif %}">
+        {{ "%.1f"|format(latest_reading.humidity) }}%
+      </div>
+      <div class="kpi-note">Limit: {{ "%.0f"|format(shipment.min_humidity) }}% to {{ "%.0f"|format(shipment.max_humidity) }}%</div>
+    {% else %}
+      <div class="kpi-value">--</div>
+      <div class="kpi-note">No readings recorded</div>
+    {% endif %}
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Schedule &amp; Delivery</div>
+    <div class="kpi-value {% if is_delayed %}danger{% endif %}" style="font-size: 20px;">
+      {% if is_delayed %}Delayed{% else %}On Schedule{% endif %}
+    </div>
+    <div class="kpi-note">
+      Expected: {{ shipment.expected_delivery_date }}
+      {% if shipment.actual_delivery_date %}| Delivered: {{ shipment.actual_delivery_date }}{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="grid-equal" style="margin-bottom: 18px;">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Shipment Information</h3>
+    </div>
+    <div class="card-body">
+      <div class="info-list">
+        <div>
+          <div class="info-item-label">Tracking ID</div>
+          <div class="info-item-value">{{ shipment.tracking_id }}</div>
+        </div>
+        <div>
+          <div class="info-item-label">Product &amp; Quantity</div>
+          <div class="info-item-value">{{ shipment.product_name }} ({{ shipment.quantity }} {{ shipment.unit }})</div>
+        </div>
+        <div>
+          <div class="info-item-label">Supplier</div>
+          <div class="info-item-value">{{ shipment.supplier_name }} ({{ shipment.supplier_city }})</div>
+        </div>
+        <div>
+          <div class="info-item-label">Destination Warehouse</div>
+          <div class="info-item-value">{{ shipment.warehouse_name }} ({{ shipment.warehouse_location }})</div>
+        </div>
+        <div>
+          <div class="info-item-label">Assigned Vehicle</div>
+          <div class="info-item-value">{{ shipment.vehicle_number }} &mdash; {{ shipment.vehicle_type }}</div>
+        </div>
+        <div>
+          <div class="info-item-label">Driver Contact</div>
+          <div class="info-item-value">{{ shipment.driver_name }} ({{ shipment.driver_phone }})</div>
+        </div>
+        <div>
+          <div class="info-item-label">Dispatch Date</div>
+          <div class="info-item-value">{{ shipment.dispatch_date }}</div>
+        </div>
+        <div>
+          <div class="info-item-label">Expected Delivery Date</div>
+          <div class="info-item-value">{{ shipment.expected_delivery_date }}</div>
+        </div>
+        <div style="grid-column: 1 / -1;">
+          <div class="info-item-label">Handling Notes</div>
+          <div class="info-item-value">{{ shipment.notes or 'No special notes provided.' }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Tracking &amp; Simulated Sensor Controls</h3>
+    </div>
+    <div class="card-body">
+      <form method="POST" action="{{ url_for('shipment_update_status', shipment_id=shipment.id) }}" style="margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="status">Update Status</label>
+            <select id="status" name="status" required>
+              {% for st in shipment_statuses %}
+              <option value="{{ st }}" {% if shipment.status == st %}selected{% endif %}>{{ st }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="location">Current Location *</label>
+            <input type="text" id="location" name="location" required value="{{ shipment.current_location }}" placeholder="Checkpoint or hub name">
+          </div>
+          <div class="form-group full-width">
+            <label for="remarks">Movement Remarks</label>
+            <input type="text" id="remarks" name="remarks" placeholder="e.g., Cleared highway checkpoint, seal intact">
+          </div>
+        </div>
+        <div style="margin-top: 10px;">
+          <button type="submit" class="btn btn-primary">Update Status &amp; Log Movement</button>
+        </div>
+      </form>
+
+      <div>
+        <div style="font-weight: 600; color: var(--navy); margin-bottom: 6px;">Simulated Sensor Telemetry</div>
+        <p class="muted" style="font-size: 12.5px; margin: 0 0 10px;">
+          Generates simulated temperature and humidity readings stored in SQLite (no physical IoT hardware connection).
+        </p>
+        <form method="POST" action="{{ url_for('shipment_simulate_reading', shipment_id=shipment.id) }}" class="actions-row">
+          <select name="mode" aria-label="Simulation mode" style="width: auto; min-width: 190px;">
+            <option value="auto">Realistic Drift (Auto)</option>
+            <option value="normal">Normal Condition</option>
+            <option value="warning">Abnormal - Warning</option>
+            <option value="critical">Abnormal - Critical</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Generate Reading</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Condition History Chart</h3>
+    <span class="muted" style="font-size: 12px;">
+      Temperature ({{ "%.1f"|format(shipment.min_temp) }}°C to {{ "%.1f"|format(shipment.max_temp) }}°C) &amp;
+      Humidity ({{ "%.0f"|format(shipment.min_humidity) }}% to {{ "%.0f"|format(shipment.max_humidity) }}%)
+    </span>
+  </div>
+  <div class="card-body">
+    {% if readings %}
+    <div class="chart-container">
+      <canvas id="shipmentConditionChart" data-shipment-id="{{ shipment.id }}"></canvas>
+    </div>
+    {% else %}
+    <div class="empty-state">No sensor readings recorded yet. Click "Generate Reading" above to start monitoring.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid-equal">
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Movement History ({{ movements|length }})</h3>
+    </div>
+    <div class="card-body" style="padding: 0;">
+      {% if movements %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Status</th>
+              <th>Location</th>
+              <th>Remarks</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in movements %}
+            <tr>
+              <td style="white-space: nowrap;">{{ m.recorded_at }}</td>
+              <td><span class="badge badge-navy">{{ m.status }}</span></td>
+              <td>{{ m.location }}</td>
+              <td class="muted">{{ m.remarks or '-' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">No movement logs recorded.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Alerts for {{ shipment.tracking_id }} ({{ alerts|length }})</h3>
+    </div>
+    <div class="card-body" style="padding: 0;">
+      {% if alerts %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Observed / Range</th>
+              <th>Severity</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in alerts %}
+            <tr>
+              <td>
+                <strong>{{ a.parameter }}</strong>
+                <div class="muted" style="font-size: 11.5px;">{{ a.created_at }}</div>
+                <div style="font-size: 12px; margin-top: 2px;">{{ a.message }}</div>
+              </td>
+              <td>
+                <strong>{{ "%.1f"|format(a.observed_value) }}{% if a.parameter == 'Temperature' %}°C{% else %}%{% endif %}</strong>
+                <div class="muted" style="font-size: 11.5px;">Allowed: {{ a.permitted_range }}</div>
+              </td>
+              <td>
+                {% if a.severity == 'Critical' %}
+                <span class="badge badge-danger">Critical</span>
+                {% else %}
+                <span class="badge badge-warning">Warning</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if a.status == 'Active' %}
+                <span class="badge badge-danger">Active</span>
+                {% else %}
+                <span class="badge badge-success">Resolved</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if a.status == 'Active' %}
+                <form method="POST" action="{{ url_for('alert_resolve', alert_id=a.id) }}">
+                  <input type="hidden" name="next" value="{{ url_for('shipment_detail', shipment_id=shipment.id) }}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Resolve</button>
+                </form>
+                {% else %}
+                <span class="muted" style="font-size: 12px;">{{ a.resolved_at or 'Closed' }}</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">No condition alerts triggered for this shipment.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-top: 18px;">
+  <div class="card-header">
+    <h3 class="card-title">Sensor Reading Log ({{ readings|length }})</h3>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if readings %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Recorded At</th>
+            <th>Temperature (°C)</th>
+            <th>Humidity (%)</th>
+            <th>Compliance</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in readings %}
+          {% set ok_t = r.temperature >= shipment.min_temp and r.temperature <= shipment.max_temp %}
+          {% set ok_h = r.humidity >= shipment.min_humidity and r.humidity <= shipment.max_humidity %}
+          <tr>
+            <td>{{ r.recorded_at }}</td>
+            <td>{{ "%.2f"|format(r.temperature) }}°C</td>
+            <td>{{ "%.2f"|format(r.humidity) }}%</td>
+            <td>
+              {% if ok_t and ok_h %}
+              <span class="badge badge-success">Within Limits</span>
+              {% else %}
+              <span class="badge badge-danger">
+                Out of Range ({% if not ok_t %}Temp{% endif %}{% if not ok_t and not ok_h %} &amp; {% endif %}{% if not ok_h %}Humidity{% endif %})
+              </span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No readings logged yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

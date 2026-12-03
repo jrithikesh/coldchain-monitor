@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Suppliers{% endblock %}
+{% block page_title %}Suppliers{% endblock %}
+{% block page_subtitle %}Manage pharmaceutical, dairy, and cold-chain product suppliers{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{% if edit_supplier %}Edit Supplier: {{ edit_supplier.name }}{% else %}Add New Supplier{% endif %}</h3>
+    {% if edit_supplier %}
+    <a href="{{ url_for('suppliers_list') }}" class="btn btn-secondary btn-sm">Cancel Edit</a>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <form method="POST" action="{% if edit_supplier %}{{ url_for('supplier_edit', supplier_id=edit_supplier.id) }}{% else %}{{ url_for('supplier_add') }}{% endif %}">
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="name">Supplier Name *</label>
+          <input type="text" id="name" name="name" required value="{{ edit_supplier.name if edit_supplier else '' }}" placeholder="e.g., BioMed LifeSciences">
+        </div>
+        <div class="form-group">
+          <label for="contact_person">Contact Person *</label>
+          <input type="text" id="contact_person" name="contact_person" required value="{{ edit_supplier.contact_person if edit_supplier else '' }}" placeholder="e.g., Dr. Ananya Rao">
+        </div>
+        <div class="form-group">
+          <label for="phone">Phone Number *</label>
+          <input type="text" id="phone" name="phone" required value="{{ edit_supplier.phone if edit_supplier else '' }}" placeholder="+91-98450-11223">
+        </div>
+        <div class="form-group">
+          <label for="email">Email Address *</label>
+          <input type="email" id="email" name="email" required value="{{ edit_supplier.email if edit_supplier else '' }}" placeholder="logistics@company.in">
+        </div>
+        <div class="form-group">
+          <label for="city">City *</label>
+          <input type="text" id="city" name="city" required value="{{ edit_supplier.city if edit_supplier else '' }}" placeholder="e.g., Hyderabad">
+        </div>
+        <div class="form-group">
+          <label for="address">Street Address</label>
+          <input type="text" id="address" name="address" value="{{ edit_supplier.address if edit_supplier else '' }}" placeholder="Plot / Industrial Estate">
+        </div>
+      </div>
+      <div style="margin-top: 14px;">
+        <button type="submit" class="btn btn-primary">{% if edit_supplier %}Update Supplier{% else %}Add Supplier{% endif %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Registered Suppliers ({{ suppliers|length }})</h3>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if suppliers %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Supplier Name</th>
+            <th>Contact Person</th>
+            <th>Phone</th>
+            <th>Email</th>
+            <th>City</th>
+            <th>Shipments</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sup in suppliers %}
+          <tr>
+            <td>#{{ sup.id }}</td>
+            <td>
+              <strong>{{ sup.name }}</strong>
+              {% if sup.address %}<div class="muted" style="font-size: 12px;">{{ sup.address }}</div>{% endif %}
+            </td>
+            <td>{{ sup.contact_person }}</td>
+            <td>{{ sup.phone }}</td>
+            <td>{{ sup.email }}</td>
+            <td>{{ sup.city }}</td>
+            <td><span class="badge badge-neutral">{{ sup.shipment_count }}</span></td>
+            <td>
+              <div class="actions-row">
+                <a href="{{ url_for('suppliers_list', edit=sup.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                <form method="POST" action="{{ url_for('supplier_delete', supplier_id=sup.id) }}" data-confirm="Delete supplier '{{ sup.name }}'?">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No suppliers registered yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

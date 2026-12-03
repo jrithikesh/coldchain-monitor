@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}Shipments{% endblock %}
+{% block page_title %}Shipments{% endblock %}
+{% block page_subtitle %}Create cold-chain shipments with unique tracking IDs and environmental thresholds{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{% if edit_shipment %}Edit Shipment: {{ edit_shipment.tracking_id }}{% else %}Create New Shipment{% endif %}</h3>
+    {% if edit_shipment %}
+    <a href="{{ url_for('shipments_list', status=status_filter) }}" class="btn btn-secondary btn-sm">Cancel Edit</a>
+    {% else %}
+    <span class="muted" style="font-size: 12px;">Tracking ID is generated automatically upon creation</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <form method="POST" action="{% if edit_shipment %}{{ url_for('shipment_edit', shipment_id=edit_shipment.id) }}{% else %}{{ url_for('shipment_add') }}{% endif %}">
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="supplier_id">Supplier *</label>
+          <select id="supplier_id" name="supplier_id" required>
+            <option value="">Select supplier...</option>
+            {% for sup in suppliers %}
+            <option value="{{ sup.id }}" {% if edit_shipment and edit_shipment.supplier_id == sup.id %}selected{% endif %}>{{ sup.name }} ({{ sup.city }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="shipment-warehouse-select">Destination Warehouse *</label>
+          <select id="shipment-warehouse-select" name="warehouse_id" required>
+            <option value="">Select warehouse...</option>
+            {% for w in warehouses %}
+            <option value="{{ w.id }}" data-min-temp="{{ w.min_temp }}" data-max-temp="{{ w.max_temp }}" {% if edit_shipment and edit_shipment.warehouse_id == w.id %}selected{% endif %}>
+              {{ w.name }} ({{ "%.1f"|format(w.min_temp) }}°C to {{ "%.1f"|format(w.max_temp) }}°C)
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="vehicle_id">Assigned Vehicle *</label>
+          <select id="vehicle_id" name="vehicle_id" required>
+            <option value="">Select vehicle...</option>
+            {% for v in vehicles %}
+            <option value="{{ v.id }}" {% if v.status == 'Maintenance' and (not edit_shipment or edit_shipment.vehicle_id != v.id) %}disabled{% endif %} {% if edit_shipment and edit_shipment.vehicle_id == v.id %}selected{% endif %}>
+              {{ v.vehicle_number }} - {{ v.vehicle_type }} ({{ v.status }})
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="product_name">Product Name *</label>
+          <input type="text" id="product_name" name="product_name" required value="{{ edit_shipment.product_name if edit_shipment else '' }}" placeholder="e.g., Covaxin Vaccine Vials">
+        </div>
+        <div class="form-group">
+          <label for="quantity">Quantity *</label>
+          <input type="number" id="quantity" name="quantity" min="1" required value="{{ edit_shipment.quantity if edit_shipment else '' }}" placeholder="1000">
+        </div>
+        <div class="form-group">
+          <label for="unit">Unit *</label>
+          <input type="text" id="unit" name="unit" required value="{{ edit_shipment.unit if edit_shipment else 'Units' }}" placeholder="Vials, Kg, Boxes">
+        </div>
+
+        <div class="form-group">
+          <label for="dispatch_date">Dispatch Date *</label>
+          <input type="date" id="dispatch_date" name="dispatch_date" required value="{{ edit_shipment.dispatch_date if edit_shipment else today_iso }}">
+        </div>
+        <div class="form-group">
+          <label for="expected_delivery_date">Expected Delivery Date *</label>
+          <input type="date" id="expected_delivery_date" name="expected_delivery_date" required value="{{ edit_shipment.expected_delivery_date if edit_shipment else today_iso }}">
+        </div>
+        <div class="form-group">
+          <label for="current_location">Starting / Dispatch Location</label>
+          <input type="text" id="current_location" name="current_location" {% if edit_shipment %}disabled value="{{ edit_shipment.current_location }}" title="Update location via Shipment Details tracking form"{% else %}placeholder="Leave blank to use supplier city"{% endif %}>
+        </div>
+
+        <div class="form-group">
+          <label for="shipment-min-temp">Min Temp Limit (°C) *</label>
+          <input type="number" step="0.1" id="shipment-min-temp" name="min_temp" required value="{{ edit_shipment.min_temp if edit_shipment else '2.0' }}">
+        </div>
+        <div class="form-group">
+          <label for="shipment-max-temp">Max Temp Limit (°C) *</label>
+          <input type="number" step="0.1" id="shipment-max-temp" name="max_temp" required value="{{ edit_shipment.max_temp if edit_shipment else '8.0' }}">
+        </div>
+        <div class="form-group">
+          <label for="min_humidity">Min Humidity Limit (%) *</label>
+          <input type="number" step="0.1" id="min_humidity" name="min_humidity" min="0" max="100" required value="{{ edit_shipment.min_humidity if edit_shipment else '30.0' }}">
+        </div>
+        <div class="form-group">
+          <label for="max_humidity">Max Humidity Limit (%) *</label>
+          <input type="number" step="0.1" id="max_humidity" name="max_humidity" min="0" max="100" required value="{{ edit_shipment.max_humidity if edit_shipment else '65.0' }}">
+        </div>
+        <div class="form-group" style="grid-column: span 2;">
+          <label for="notes">Handling Notes</label>
+          <input type="text" id="notes" name="notes" value="{{ edit_shipment.notes if edit_shipment else '' }}" placeholder="Optional cold-chain instructions">
+        </div>
+      </div>
+      <div style="margin-top: 14px;">
+        <button type="submit" class="btn btn-primary">{% if edit_shipment %}Update Shipment{% else %}Create Shipment{% endif %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">All Shipments ({{ shipments|length }})</h3>
+    <div class="filter-bar">
+      <a href="{{ url_for('shipments_list', status='All') }}" class="filter-tab {% if status_filter == 'All' %}active{% endif %}">All</a>
+      {% for st in shipment_statuses %}
+      <a href="{{ url_for('shipments_list', status=st) }}" class="filter-tab {% if status_filter == st %}active{% endif %}">{{ st }}</a>
+      {% endfor %}
+      <a href="{{ url_for('shipments_list', status='Attention') }}" class="filter-tab {% if status_filter == 'Attention' %}active{% endif %}">Attention Needed</a>
+    </div>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if shipments %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tracking ID</th>
+            <th>Product &amp; Qty</th>
+            <th>Route (Supplier &rarr; Warehouse)</th>
+            <th>Vehicle</th>
+            <th>Limits (T / H)</th>
+            <th>Latest Sensor</th>
+            <th>Status</th>
+            <th>Alerts</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in shipments %}
+          <tr>
+            <td>
+              <a href="{{ url_for('shipment_detail', shipment_id=s.id) }}"><strong>{{ s.tracking_id }}</strong></a>
+              <div class="muted" style="font-size: 12px;">ETA: {{ s.expected_delivery_date }}</div>
+            </td>
+            <td>
+              {{ s.product_name }}
+              <div class="muted" style="font-size: 12px;">{{ s.quantity }} {{ s.unit }}</div>
+            </td>
+            <td>
+              {{ s.supplier_name }}
+              <div class="muted" style="font-size: 12px;">&rarr; {{ s.warehouse_name }}</div>
+            </td>
+            <td>{{ s.vehicle_number }}</td>
+            <td>
+              {{ "%.1f"|format(s.min_temp) }}°C to {{ "%.1f"|format(s.max_temp) }}°C
+              <div class="muted" style="font-size: 12px;">{{ "%.0f"|format(s.min_humidity) }}%–{{ "%.0f"|format(s.max_humidity) }}% RH</div>
+            </td>
+            <td>
+              {% if s.latest_temp is not none %}
+                {{ "%.1f"|format(s.latest_temp) }}°C / {{ "%.1f"|format(s.latest_humidity) }}%
+              {% else %}
+                <span class="muted">No readings</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if s.status == 'Delivered' %}
+              <span class="badge badge-success">{{ s.status }}</span>
+              {% elif s.status in ['In Transit', 'Out for Delivery'] %}
+              <span class="badge badge-navy">{{ s.status }}</span>
+              {% else %}
+              <span class="badge badge-neutral">{{ s.status }}</span>
+              {% endif %}
+              {% if s.status != 'Delivered' and s.expected_delivery_date < today %}
+              <div style="margin-top: 3px;"><span class="badge badge-danger">Delayed</span></div>
+              {% endif %}
+            </td>
+            <td>
+              {% if s.critical_alert_count > 0 %}
+              <span class="badge badge-danger">Immediate Attention ({{ s.active_alert_count }})</span>
+              {% elif s.active_alert_count > 0 %}
+              <span class="badge badge-warning">Warning ({{ s.active_alert_count }})</span>
+              {% else %}
+              <span class="badge badge-success">Normal</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="actions-row">
+                <form method="POST" action="{{ url_for('shipment_simulate_reading', shipment_id=s.id) }}">
+                  <input type="hidden" name="mode" value="auto">
+                  <input type="hidden" name="next" value="{{ url_for('shipments_list', status=status_filter) }}">
+                  <button type="submit" class="btn btn-primary btn-sm">Generate Reading</button>
+                </form>
+                <a href="{{ url_for('shipment_detail', shipment_id=s.id) }}" class="btn btn-secondary btn-sm">Details</a>
+                <a href="{{ url_for('shipments_list', edit=s.id, status=status_filter) }}" class="btn btn-secondary btn-sm">Edit</a>
+                <form method="POST" action="{{ url_for('shipment_delete', shipment_id=s.id) }}" data-confirm="Delete shipment '{{ s.tracking_id }}' and all its readings/logs?">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No shipments match the selected filter.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Operations Dashboard{% endblock %}
+{% block page_subtitle %}Live summary calculated from SQLite shipment, sensor, and alert records{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('shipments_list') }}" class="btn btn-primary">+ New Shipment</a>
+<a href="{{ url_for('reports_view') }}" class="btn btn-secondary">View Reports</a>
+{% endblock %}
+
+{% block content %}
+<div class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-label">Total Shipments</div>
+    <div class="kpi-value">{{ stats.total_shipments }}</div>
+    <div class="kpi-note">All registered consignments</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">In-Transit</div>
+    <div class="kpi-value">{{ stats.in_transit_shipments }}</div>
+    <div class="kpi-note">{{ stats.strict_in_transit }} currently in transit</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Delivered</div>
+    <div class="kpi-value success">{{ stats.delivered_shipments }}</div>
+    <div class="kpi-note">Completed deliveries</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Active Alerts</div>
+    <div class="kpi-value {% if stats.active_alerts > 0 %}danger{% endif %}">{{ stats.active_alerts }}</div>
+    <div class="kpi-note">Open condition breaches</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Requiring Attention</div>
+    <div class="kpi-value {% if stats.attention_shipments > 0 %}danger{% endif %}">{{ stats.attention_shipments }}</div>
+    <div class="kpi-note">Active alerts or delayed</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Temperature Monitoring</h3>
+        <span id="dashboard-chart-meta" class="muted" style="font-size: 12px;"></span>
+      </div>
+      <div class="actions-row">
+        <select id="dashboard-chart-shipment" aria-label="Select shipment for chart" style="width: auto; min-width: 210px;">
+          {% for cs in chart_shipments %}
+          <option value="{{ cs.id }}" {% if cs.id == selected_shipment_id %}selected{% endif %}>
+            {{ cs.tracking_id }} - {{ cs.product_name }}
+          </option>
+          {% endfor %}
+        </select>
+        {% if chart_shipments %}
+        <button type="button" id="dashboard-simulate-btn" class="btn btn-secondary btn-sm">
+          Generate Reading
+        </button>
+        {% endif %}
+      </div>
+    </div>
+    <div class="card-body">
+      {% if chart_shipments %}
+      <div class="chart-container">
+        <canvas id="dashboardTempChart"></canvas>
+      </div>
+      {% else %}
+      <div class="empty-state">No shipments available to plot sensor readings.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Shipments Requiring Attention</h3>
+      <a href="{{ url_for('alerts_list') }}" class="btn btn-secondary btn-sm">All Alerts</a>
+    </div>
+    <div class="card-body" style="padding: 0;">
+      {% if attention_list %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tracking ID</th>
+              <th>Issue</th>
+              <th>Latest Temp</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in attention_list %}
+            <tr>
+              <td>
+                <a href="{{ url_for('shipment_detail', shipment_id=item.id) }}"><strong>{{ item.tracking_id }}</strong></a>
+                <div class="muted" style="font-size: 12px;">{{ item.product_name }}</div>
+              </td>
+              <td>
+                {% if item.has_critical %}
+                <span class="badge badge-danger">Critical Alert</span>
+                {% elif item.active_alerts > 0 %}
+                <span class="badge badge-warning">{{ item.active_alerts }} Active Alert</span>
+                {% endif %}
+                {% if item.status != 'Delivered' and item.expected_delivery_date < today %}
+                <span class="badge badge-danger">Delayed</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if item.latest_temp is not none %}
+                  {{ "%.1f"|format(item.latest_temp) }}°C
+                  <div class="muted" style="font-size: 11.5px;">({{ "%.1f"|format(item.min_temp) }} to {{ "%.1f"|format(item.max_temp) }}°C)</div>
+                {% else %}
+                  <span class="muted">No data</span>
+                {% endif %}
+              </td>
+              <td>
+                <a href="{{ url_for('shipment_detail', shipment_id=item.id) }}" class="btn btn-secondary btn-sm">Inspect</a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">All shipments are operating within expected schedule and limits.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Recent Shipments</h3>
+    <a href="{{ url_for('shipments_list') }}" class="btn btn-secondary btn-sm">View All Shipments</a>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if recent_shipments %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tracking ID</th>
+            <th>Product</th>
+            <th>Supplier</th>
+            <th>Destination</th>
+            <th>Latest Reading</th>
+            <th>Status</th>
+            <th>Alerts</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in recent_shipments %}
+          <tr>
+            <td><strong>{{ s.tracking_id }}</strong></td>
+            <td>{{ s.product_name }}</td>
+            <td>{{ s.supplier_name }}</td>
+            <td>{{ s.warehouse_name }}</td>
+            <td>
+              {% if s.latest_temp is not none %}
+                {{ "%.1f"|format(s.latest_temp) }}°C / {{ "%.1f"|format(s.latest_humidity) }}%
+              {% else %}
+                <span class="muted">No readings</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if s.status == 'Delivered' %}
+              <span class="badge badge-success">{{ s.status }}</span>
+              {% elif s.status in ['In Transit', 'Out for Delivery'] %}
+              <span class="badge badge-navy">{{ s.status }}</span>
+              {% else %}
+              <span class="badge badge-neutral">{{ s.status }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if s.critical_alert_count > 0 %}
+              <span class="badge badge-danger">Critical ({{ s.active_alert_count }})</span>
+              {% elif s.active_alert_count > 0 %}
+              <span class="badge badge-warning">Warning ({{ s.active_alert_count }})</span>
+              {% else %}
+              <span class="badge badge-success">Normal</span>
+              {% endif %}
+            </td>
+            <td>
+              <a href="{{ url_for('shipment_detail', shipment_id=s.id) }}" class="btn btn-secondary btn-sm">Open</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No shipments found. Create your first shipment to get started.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

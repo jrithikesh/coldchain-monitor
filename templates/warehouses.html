@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Warehouses{% endblock %}
+{% block page_title %}Warehouses{% endblock %}
+{% block page_subtitle %}Manage temperature-controlled destination warehouses and storage hubs{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{% if edit_warehouse %}Edit Warehouse: {{ edit_warehouse.name }}{% else %}Add New Warehouse{% endif %}</h3>
+    {% if edit_warehouse %}
+    <a href="{{ url_for('warehouses_list') }}" class="btn btn-secondary btn-sm">Cancel Edit</a>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <form method="POST" action="{% if edit_warehouse %}{{ url_for('warehouse_edit', warehouse_id=edit_warehouse.id) }}{% else %}{{ url_for('warehouse_add') }}{% endif %}">
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="name">Warehouse Name *</label>
+          <input type="text" id="name" name="name" required value="{{ edit_warehouse.name if edit_warehouse else '' }}" placeholder="e.g., Chennai Central Pharma Hub">
+        </div>
+        <div class="form-group">
+          <label for="location">Location *</label>
+          <input type="text" id="location" name="location" required value="{{ edit_warehouse.location if edit_warehouse else '' }}" placeholder="e.g., Chennai, Tamil Nadu">
+        </div>
+        <div class="form-group">
+          <label for="capacity_units">Capacity (Units) *</label>
+          <input type="number" id="capacity_units" name="capacity_units" min="1" required value="{{ edit_warehouse.capacity_units if edit_warehouse else '' }}" placeholder="12000">
+        </div>
+        <div class="form-group">
+          <label for="min_temp">Min Storage Temp (°C) *</label>
+          <input type="number" step="0.1" id="min_temp" name="min_temp" required value="{{ edit_warehouse.min_temp if edit_warehouse else '' }}" placeholder="2.0">
+        </div>
+        <div class="form-group">
+          <label for="max_temp">Max Storage Temp (°C) *</label>
+          <input type="number" step="0.1" id="max_temp" name="max_temp" required value="{{ edit_warehouse.max_temp if edit_warehouse else '' }}" placeholder="8.0">
+        </div>
+        <div class="form-group">
+          <label for="manager_name">Manager Name *</label>
+          <input type="text" id="manager_name" name="manager_name" required value="{{ edit_warehouse.manager_name if edit_warehouse else '' }}" placeholder="e.g., Suresh Iyer">
+        </div>
+        <div class="form-group">
+          <label for="phone">Contact Phone</label>
+          <input type="text" id="phone" name="phone" value="{{ edit_warehouse.phone if edit_warehouse else '' }}" placeholder="+91-44-2654-1100">
+        </div>
+      </div>
+      <div style="margin-top: 14px;">
+        <button type="submit" class="btn btn-primary">{% if edit_warehouse %}Update Warehouse{% else %}Add Warehouse{% endif %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Registered Warehouses ({{ warehouses|length }})</h3>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if warehouses %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Warehouse Name</th>
+            <th>Location</th>
+            <th>Capacity</th>
+            <th>Storage Range</th>
+            <th>Manager</th>
+            <th>Shipments</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for w in warehouses %}
+          <tr>
+            <td>#{{ w.id }}</td>
+            <td><strong>{{ w.name }}</strong></td>
+            <td>{{ w.location }}</td>
+            <td>{{ w.capacity_units }} units</td>
+            <td><span class="badge badge-navy">{{ "%.1f"|format(w.min_temp) }}°C to {{ "%.1f"|format(w.max_temp) }}°C</span></td>
+            <td>
+              {{ w.manager_name }}
+              {% if w.phone %}<div class="muted" style="font-size: 12px;">{{ w.phone }}</div>{% endif %}
+            </td>
+            <td><span class="badge badge-neutral">{{ w.shipment_count }}</span></td>
+            <td>
+              <div class="actions-row">
+                <a href="{{ url_for('warehouses_list', edit=w.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                <form method="POST" action="{{ url_for('warehouse_delete', warehouse_id=w.id) }}" data-confirm="Delete warehouse '{{ w.name }}'?">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No warehouses registered yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

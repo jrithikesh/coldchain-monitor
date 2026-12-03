@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block page_title %}Cold Chain Reports{% endblock %}
+{% block page_subtitle %}Delivered shipments, schedule delays, and environmental condition compliance{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('reports_export_csv', filter=report_filter) }}" class="btn btn-primary">Export Shipments CSV</a>
+<a href="{{ url_for('reports_export_movements_csv', filter=report_filter) }}" class="btn btn-secondary">Export Movements CSV</a>
+{% endblock %}
+
+{% block content %}
+<div class="kpi-grid kpi-grid-4">
+  <div class="kpi-card">
+    <div class="kpi-label">Total Shipments Delivered</div>
+    <div class="kpi-value success">{{ summary.delivered }}</div>
+    <div class="kpi-note">Out of {{ summary.total }} total shipments</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Delayed Shipments</div>
+    <div class="kpi-value {% if summary.delayed > 0 %}danger{% endif %}">{{ summary.delayed }}</div>
+    <div class="kpi-note">Past expected delivery date</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Condition Violations</div>
+    <div class="kpi-value {% if summary.non_compliant > 0 %}danger{% endif %}">{{ summary.non_compliant }}</div>
+    <div class="kpi-note">{{ summary.compliant }} of {{ summary.total }} fully compliant</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Condition Compliance</div>
+    <div class="kpi-value">{{ summary.reading_compliance_pct }}%</div>
+    <div class="kpi-note">Readings within configured limits</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Shipment Performance &amp; Compliance Report ({{ report_rows|length }})</h3>
+    <div class="actions-row">
+      <div class="filter-bar">
+        <a href="{{ url_for('reports_view', filter='all') }}" class="filter-tab {% if report_filter == 'all' %}active{% endif %}">All ({{ summary.total }})</a>
+        <a href="{{ url_for('reports_view', filter='delivered') }}" class="filter-tab {% if report_filter == 'delivered' %}active{% endif %}">Delivered ({{ summary.delivered }})</a>
+        <a href="{{ url_for('reports_view', filter='delayed') }}" class="filter-tab {% if report_filter == 'delayed' %}active{% endif %}">Delayed ({{ summary.delayed }})</a>
+        <a href="{{ url_for('reports_view', filter='non_compliant') }}" class="filter-tab {% if report_filter == 'non_compliant' %}active{% endif %}">With Violations ({{ summary.non_compliant }})</a>
+      </div>
+      <a href="{{ url_for('reports_export_csv', filter=report_filter) }}" class="btn btn-secondary btn-sm">Download CSV</a>
+    </div>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if report_rows %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tracking ID</th>
+            <th>Product</th>
+            <th>Supplier &rarr; Warehouse</th>
+            <th>Status</th>
+            <th>Expected / Actual</th>
+            <th>Schedule</th>
+            <th>Reading Compliance</th>
+            <th>Condition Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report_rows %}
+          <tr>
+            <td>
+              <a href="{{ url_for('shipment_detail', shipment_id=row.id) }}"><strong>{{ row.tracking_id }}</strong></a>
+            </td>
+            <td>{{ row.product_name }}</td>
+            <td>
+              {{ row.supplier_name }}
+              <div class="muted" style="font-size: 12px;">&rarr; {{ row.warehouse_name }}</div>
+            </td>
+            <td>
+              {% if row.status == 'Delivered' %}
+              <span class="badge badge-success">{{ row.status }}</span>
+              {% else %}
+              <span class="badge badge-navy">{{ row.status }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {{ row.expected_delivery_date }}
+              <div class="muted" style="font-size: 12px;">Actual: {{ row.actual_delivery_date or '-' }}</div>
+            </td>
+            <td>
+              {% if row.is_delayed %}
+              <span class="badge badge-danger">Delayed</span>
+              {% else %}
+              <span class="badge badge-success">On Schedule</span>
+              {% endif %}
+            </td>
+            <td>
+              {{ row.reading_compliance_pct }}%
+              <div class="muted" style="font-size: 12px;">{{ row.compliant_readings }}/{{ row.total_readings }} readings</div>
+            </td>
+            <td>
+              {% if row.is_compliant %}
+              <span class="badge badge-success">Compliant</span>
+              {% elif row.active_alerts > 0 %}
+              <span class="badge badge-danger">Active Breach ({{ row.active_alerts }})</span>
+              {% else %}
+              <span class="badge badge-warning">Past Excursion ({{ row.total_alerts }})</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No records match the selected report filter.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Shipment Movement History ({{ movement_logs|length }})</h3>
+    <a href="{{ url_for('reports_export_movements_csv', filter=report_filter) }}" class="btn btn-secondary btn-sm">Download Movements CSV</a>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if movement_logs %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Tracking ID</th>
+            <th>Product</th>
+            <th>Status</th>
+            <th>Location</th>
+            <th>Remarks</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in movement_logs %}
+          <tr>
+            <td style="white-space: nowrap;">{{ m.recorded_at }}</td>
+            <td><a href="{{ url_for('shipment_detail', shipment_id=m.shipment_id) }}"><strong>{{ m.tracking_id }}</strong></a></td>
+            <td>{{ m.product_name }}</td>
+            <td><span class="badge badge-navy">{{ m.status }}</span></td>
+            <td>{{ m.location }}</td>
+            <td class="muted">{{ m.remarks or '-' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No movement history records match the selected filter.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+

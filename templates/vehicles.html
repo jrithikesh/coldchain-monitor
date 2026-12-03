@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Vehicles{% endblock %}
+{% block page_title %}Transportation Vehicles{% endblock %}
+{% block page_subtitle %}Manage refrigerated trucks, cryo carriers, and driver assignments{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">{% if edit_vehicle %}Edit Vehicle: {{ edit_vehicle.vehicle_number }}{% else %}Add New Vehicle{% endif %}</h3>
+    {% if edit_vehicle %}
+    <a href="{{ url_for('vehicles_list') }}" class="btn btn-secondary btn-sm">Cancel Edit</a>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <form method="POST" action="{% if edit_vehicle %}{{ url_for('vehicle_edit', vehicle_id=edit_vehicle.id) }}{% else %}{{ url_for('vehicle_add') }}{% endif %}">
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="vehicle_number">Vehicle Registration Number *</label>
+          <input type="text" id="vehicle_number" name="vehicle_number" required value="{{ edit_vehicle.vehicle_number if edit_vehicle else '' }}" placeholder="e.g., KA-01-RC-4421">
+        </div>
+        <div class="form-group">
+          <label for="driver_name">Driver Name *</label>
+          <input type="text" id="driver_name" name="driver_name" required value="{{ edit_vehicle.driver_name if edit_vehicle else '' }}" placeholder="e.g., Ramesh Gowda">
+        </div>
+        <div class="form-group">
+          <label for="driver_phone">Driver Phone *</label>
+          <input type="text" id="driver_phone" name="driver_phone" required value="{{ edit_vehicle.driver_phone if edit_vehicle else '' }}" placeholder="+91-99001-55112">
+        </div>
+        <div class="form-group">
+          <label for="vehicle_type">Vehicle Type *</label>
+          <input type="text" id="vehicle_type" name="vehicle_type" required value="{{ edit_vehicle.vehicle_type if edit_vehicle else '' }}" placeholder="e.g., Reefer Truck (10T)">
+        </div>
+        <div class="form-group">
+          <label for="cooling_capacity">Cooling Range *</label>
+          <input type="text" id="cooling_capacity" name="cooling_capacity" required value="{{ edit_vehicle.cooling_capacity if edit_vehicle else '' }}" placeholder="e.g., -20°C to +8°C">
+        </div>
+        <div class="form-group">
+          <label for="status">Status *</label>
+          <select id="status" name="status" required>
+            {% for vs in vehicle_statuses %}
+            <option value="{{ vs }}" {% if edit_vehicle and edit_vehicle.status == vs %}selected{% endif %}>{{ vs }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div style="margin-top: 14px;">
+        <button type="submit" class="btn btn-primary">{% if edit_vehicle %}Update Vehicle{% else %}Add Vehicle{% endif %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Fleet Vehicles ({{ vehicles|length }})</h3>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if vehicles %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Vehicle Number</th>
+            <th>Type</th>
+            <th>Cooling Range</th>
+            <th>Driver</th>
+            <th>Status</th>
+            <th>Shipments</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vehicles %}
+          <tr>
+            <td>#{{ v.id }}</td>
+            <td><strong>{{ v.vehicle_number }}</strong></td>
+            <td>{{ v.vehicle_type }}</td>
+            <td>{{ v.cooling_capacity }}</td>
+            <td>
+              {{ v.driver_name }}
+              <div class="muted" style="font-size: 12px;">{{ v.driver_phone }}</div>
+            </td>
+            <td>
+              {% if v.status == 'Available' %}
+              <span class="badge badge-success">{{ v.status }}</span>
+              {% elif v.status == 'On Trip' %}
+              <span class="badge badge-navy">{{ v.status }}</span>
+              {% else %}
+              <span class="badge badge-danger">{{ v.status }}</span>
+              {% endif %}
+            </td>
+            <td><span class="badge badge-neutral">{{ v.shipment_count }}</span></td>
+            <td>
+              <div class="actions-row">
+                <a href="{{ url_for('vehicles_list', edit=v.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+                <form method="POST" action="{{ url_for('vehicle_delete', vehicle_id=v.id) }}" data-confirm="Delete vehicle '{{ v.vehicle_number }}'?">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">No vehicles registered yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
