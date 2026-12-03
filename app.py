@@ -1,9 +1,10 @@
 import csv
 import io
+import math
 import os
 import re
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from flask import (
     Flask,
     Response,
@@ -26,6 +27,34 @@ from services import (
 )
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _parse_finite_float(raw_value: str) -> float:
+    """Parse float and reject NaN/Infinity values."""
+    val = float(raw_value)
+    if not math.isfinite(val):
+        raise ValueError("Value must be a finite number.")
+    return val
+
+
+def _safe_next_url(next_url: str | None, fallback: str) -> str:
+    """Allow only local relative paths to prevent open redirects."""
+    if next_url and next_url.startswith("/") and not next_url.startswith("//"):
+        return next_url
+    return fallback
+
+
+def _csv_cell(value):
+    """Neutralize spreadsheet formula prefixes on text cells without altering numbers."""
+    if isinstance(value, str) and value:
+        if value[0] in ("=", "+", "@", "\t", "\r"):
+            return "'" + value
+        if value[0] == "-":
+            try:
+                float(value)
+            except ValueError:
+                return "'" + value
+    return value
 
 
 def create_app(db_path: str | None = None) -> Flask:
@@ -206,11 +235,12 @@ def create_app(db_path: str | None = None) -> Flask:
                 SELECT temperature, humidity, recorded_at
                 FROM sensor_readings
                 WHERE shipment_id = ?
-                ORDER BY recorded_at ASC, id ASC
+                ORDER BY recorded_at DESC, id DESC
                 LIMIT 20
                 """,
                 (shipment_id,),
             ).fetchall()
+            rows = list(reversed(rows))
 
             return jsonify(
                 {
@@ -342,9 +372,12 @@ def create_app(db_path: str | None = None) -> Flask:
     def supplier_delete(supplier_id: int):
         conn = db_conn()
         try:
-            conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+            cur = conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
             conn.commit()
-            flash("Supplier deleted successfully.", "success")
+            if cur.rowcount == 0:
+                flash("Supplier record not found.", "danger")
+            else:
+                flash("Supplier deleted successfully.", "success")
         except sqlite3.IntegrityError:
             flash(
                 "Cannot delete this supplier because it is linked to existing shipments.",
@@ -391,8 +424,8 @@ def create_app(db_path: str | None = None) -> Flask:
             return None, "Please fill in all required warehouse fields."
         try:
             capacity_units = int(form.get("capacity_units", ""))
-            min_temp = float(form.get("min_temp", ""))
-            max_temp = float(form.get("max_temp", ""))
+            min_temp = _parse_finite_float(form.get("min_temp", ""))
+            max_temp = _parse_finite_float(form.get("max_temp", ""))
         except ValueError:
             return None, "Capacity and temperature limits must be valid numbers."
 
@@ -483,9 +516,12 @@ def create_app(db_path: str | None = None) -> Flask:
     def warehouse_delete(warehouse_id: int):
         conn = db_conn()
         try:
-            conn.execute("DELETE FROM warehouses WHERE id = ?", (warehouse_id,))
+            cur = conn.execute("DELETE FROM warehouses WHERE id = ?", (warehouse_id,))
             conn.commit()
-            flash("Warehouse deleted successfully.", "success")
+            if cur.rowcount == 0:
+                flash("Warehouse record not found.", "danger")
+            else:
+                flash("Warehouse deleted successfully.", "success")
         except sqlite3.IntegrityError:
             flash(
                 "Cannot delete this warehouse because it is assigned to existing shipments.",
@@ -630,9 +666,12 @@ def create_app(db_path: str | None = None) -> Flask:
     def vehicle_delete(vehicle_id: int):
         conn = db_conn()
         try:
-            conn.execute("DELETE FROM vehicles WHERE id = ?", (vehicle_id,))
+            cur = conn.execute("DELETE FROM vehicles WHERE id = ?", (vehicle_id,))
             conn.commit()
-            flash("Vehicle deleted successfully.", "success")
+            if cur.rowcount == 0:
+                flash("Vehicle record not found.", "danger")
+            else:
+                flash("Vehicle deleted successfully.", "success")
         except sqlite3.IntegrityError:
             flash(
                 "Cannot delete this vehicle because it is assigned to existing shipments.",
@@ -737,15 +776,20 @@ def create_app(db_path: str | None = None) -> Flask:
             warehouse_id = int(form.get("warehouse_id", ""))
             vehicle_id = int(form.get("vehicle_id", ""))
             quantity = int(form.get("quantity", ""))
-            min_temp = float(form.get("min_temp", ""))
-            max_temp = float(form.get("max_temp", ""))
-            min_humidity = float(form.get("min_humidity", ""))
-            max_humidity = float(form.get("max_humidity", ""))
+            min_temp = _parse_finite_float(form.get("min_temp", ""))
+            max_temp = _parse_finite_float(form.get("max_temp", ""))
+            min_humidity = _parse_finite_float(form.get("min_humidity", ""))
+            max_humidity = _parse_finite_float(form.get("max_humidity", ""))
         except ValueError:
             return None, "Please provide valid numeric values for quantity and limits."
 
         if not all([product_name, dispatch_date, expected_delivery_date]):
             return None, "Product name and dispatch/expected delivery dates are required."
+        try:
+            datetime.strptime(dispatch_date, "%Y-%m-%d")
+            datetime.strptime(expected_delivery_date, "%Y-%m-%d")
+        except ValueError:
+            return None, "Dates must be valid in YYYY-MM-DD format."
         if quantity <= 0:
             return None, "Quantity must be greater than zero."
         if expected_delivery_date < dispatch_date:
@@ -897,6 +941,42 @@ def create_app(db_path: str | None = None) -> Flask:
                     shipment_id,
                 ),
             )
+
+            # Sync vehicle availability if vehicle was reassigned on an active shipment
+            old_vehicle_id = existing["vehicle_id"]
+            new_vehicle_id = data["vehicle_id"]
+            if old_vehicle_id != new_vehicle_id and existing["status"] in (
+                "Dispatched",
+                "In Transit",
+                "Out for Delivery",
+            ):
+                old_veh = conn.execute(
+                    "SELECT status FROM vehicles WHERE id = ?", (old_vehicle_id,)
+                ).fetchone()
+                if old_veh and old_veh["status"] == "On Trip":
+                    other_active = conn.execute(
+                        """
+                        SELECT 1 FROM shipments
+                        WHERE vehicle_id = ? AND id != ?
+                          AND status IN ('Dispatched', 'In Transit', 'Out for Delivery')
+                        LIMIT 1
+                        """,
+                        (old_vehicle_id, shipment_id),
+                    ).fetchone()
+                    if not other_active:
+                        conn.execute(
+                            "UPDATE vehicles SET status = 'Available' WHERE id = ?",
+                            (old_vehicle_id,),
+                        )
+                new_veh = conn.execute(
+                    "SELECT status FROM vehicles WHERE id = ?", (new_vehicle_id,)
+                ).fetchone()
+                if new_veh and new_veh["status"] != "Maintenance":
+                    conn.execute(
+                        "UPDATE vehicles SET status = 'On Trip' WHERE id = ?",
+                        (new_vehicle_id,),
+                    )
+
             conn.commit()
             flash(f"Shipment '{existing['tracking_id']}' updated successfully.", "success")
             return redirect(url_for("shipments_list"))
@@ -1071,10 +1151,11 @@ def create_app(db_path: str | None = None) -> Flask:
                 )
             else:
                 flash(msg, "success")
-            next_url = request.form.get("next")
-            if next_url and next_url.startswith("/"):
-                return redirect(next_url)
-            return redirect(url_for("shipment_detail", shipment_id=shipment_id))
+            next_url = _safe_next_url(
+                request.form.get("next"),
+                url_for("shipment_detail", shipment_id=shipment_id),
+            )
+            return redirect(next_url)
         except ValueError as exc:
             if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.is_json:
                 return jsonify({"ok": False, "error": str(exc)}), 404
@@ -1099,11 +1180,12 @@ def create_app(db_path: str | None = None) -> Flask:
                 SELECT temperature, humidity, recorded_at
                 FROM sensor_readings
                 WHERE shipment_id = ?
-                ORDER BY recorded_at ASC, id ASC
+                ORDER BY recorded_at DESC, id DESC
                 LIMIT 30
                 """,
                 (shipment_id,),
             ).fetchall()
+            rows = list(reversed(rows))
             return jsonify(
                 {
                     "tracking_id": shipment["tracking_id"],
@@ -1197,7 +1279,7 @@ def create_app(db_path: str | None = None) -> Flask:
                 flash("Alert was already resolved or not found.", "warning")
         finally:
             conn.close()
-        next_url = request.form.get("next") or url_for("alerts_list")
+        next_url = _safe_next_url(request.form.get("next"), url_for("alerts_list"))
         return redirect(next_url)
 
     # ------------------------------------------------------------------
@@ -1390,28 +1472,28 @@ def create_app(db_path: str | None = None) -> Flask:
         for row in report_rows:
             writer.writerow(
                 [
-                    row["tracking_id"],
-                    row["product_name"],
-                    f"{row['quantity']} {row['unit']}",
-                    row["supplier_name"],
-                    row["warehouse_name"],
-                    row["vehicle_number"],
-                    row["status"],
-                    row["current_location"],
+                    _csv_cell(row["tracking_id"]),
+                    _csv_cell(row["product_name"]),
+                    _csv_cell(f"{row['quantity']} {row['unit']}"),
+                    _csv_cell(row["supplier_name"]),
+                    _csv_cell(row["warehouse_name"]),
+                    _csv_cell(row["vehicle_number"]),
+                    _csv_cell(row["status"]),
+                    _csv_cell(row["current_location"]),
                     row["movement_count"],
-                    row["dispatch_date"],
-                    row["expected_delivery_date"],
-                    row["actual_delivery_date"] or "-",
-                    row["delay_label"],
-                    f"{row['min_temp']} to {row['max_temp']}",
+                    _csv_cell(row["dispatch_date"]),
+                    _csv_cell(row["expected_delivery_date"]),
+                    _csv_cell(row["actual_delivery_date"] or "-"),
+                    _csv_cell(row["delay_label"]),
+                    _csv_cell(f"{row['min_temp']} to {row['max_temp']}"),
                     row["latest_temp"] if row["latest_temp"] is not None else "-",
-                    f"{row['min_humidity']} to {row['max_humidity']}",
+                    _csv_cell(f"{row['min_humidity']} to {row['max_humidity']}"),
                     row["latest_humidity"] if row["latest_humidity"] is not None else "-",
                     row["total_readings"],
                     row["reading_compliance_pct"],
                     row["total_alerts"],
                     row["active_alerts"],
-                    row["compliance_label"],
+                    _csv_cell(row["compliance_label"]),
                 ]
             )
 
@@ -1442,12 +1524,12 @@ def create_app(db_path: str | None = None) -> Flask:
         for m in movement_logs:
             writer.writerow(
                 [
-                    m["tracking_id"],
-                    m["product_name"],
-                    m["status"],
-                    m["location"],
-                    m["remarks"] or "-",
-                    m["recorded_at"],
+                    _csv_cell(m["tracking_id"]),
+                    _csv_cell(m["product_name"]),
+                    _csv_cell(m["status"]),
+                    _csv_cell(m["location"]),
+                    _csv_cell(m["remarks"] or "-"),
+                    _csv_cell(m["recorded_at"]),
                 ]
             )
 
@@ -1479,7 +1561,7 @@ def create_app(db_path: str | None = None) -> Flask:
     return app
 
 
-app = create_app()
+app = create_app(db_path=os.environ.get("COLDCHAIN_DB_PATH"))
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=True)

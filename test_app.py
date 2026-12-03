@@ -516,6 +516,156 @@ class ColdChainAppTestCase(unittest.TestCase):
         self.assertIn(b"Reason", alerts_page.data)
         self.assertIn(b"CC-", alerts_page.data)
 
+    def test_humidity_threshold_detection_and_resolution(self):
+        conn = get_db_connection(self.db_path)
+        try:
+            # Shipment 2 humidity limits are 40.0% to 70.0%
+            # Mild breach (Warning: +4.5% above 70.0)
+            record_sensor_reading(conn, 2, 3.0, 74.5)
+            conn.commit()
+            warn = conn.execute(
+                "SELECT * FROM alerts WHERE shipment_id = 2 AND parameter = 'Humidity' AND status = 'Active'"
+            ).fetchone()
+            self.assertIsNotNone(warn)
+            self.assertEqual(warn["severity"], "Warning")
+
+            # Severe breach (Critical: +10.0% above 70.0 >= 8.0 threshold)
+            record_sensor_reading(conn, 2, 3.0, 80.0)
+            conn.commit()
+            crit = conn.execute(
+                "SELECT * FROM alerts WHERE shipment_id = 2 AND parameter = 'Humidity' AND status = 'Active'"
+            ).fetchall()
+            self.assertEqual(len(crit), 1)
+            self.assertEqual(crit[0]["severity"], "Critical")
+
+            # Return inside range -> auto-resolved
+            record_sensor_reading(conn, 2, 3.0, 55.0)
+            conn.commit()
+            resolved = conn.execute(
+                "SELECT COUNT(*) FROM alerts WHERE shipment_id = 2 AND parameter = 'Humidity' AND status = 'Active'"
+            ).fetchone()[0]
+            self.assertEqual(resolved, 0)
+        finally:
+            conn.close()
+
+    def test_security_and_edge_case_validations(self):
+        # 1. NaN float rejection on warehouse and shipment forms
+        nan_wh = self.client.post(
+            "/warehouses/add",
+            data={
+                "name": "NaN Hub",
+                "location": "Pune",
+                "capacity_units": "500",
+                "min_temp": "nan",
+                "max_temp": "8.0",
+                "manager_name": "Sam",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"valid numbers", nan_wh.data)
+
+        # 2. Invalid date string rejection on shipment form
+        bad_date = self.client.post(
+            "/shipments/add",
+            data={
+                "supplier_id": "1",
+                "warehouse_id": "1",
+                "vehicle_id": "3",
+                "product_name": "Bad Date Cargo",
+                "quantity": "10",
+                "unit": "Boxes",
+                "dispatch_date": "not-a-date",
+                "expected_delivery_date": "2026-12-05",
+                "min_temp": "2.0",
+                "max_temp": "8.0",
+                "min_humidity": "30",
+                "max_humidity": "65",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"YYYY-MM-DD", bad_date.data)
+
+        # 3. Open redirect protection on alert resolve and simulate
+        redir = self.client.post(
+            "/alerts/1/resolve",
+            data={"next": "https://evil.example.com"},
+            follow_redirects=False,
+        )
+        self.assertEqual(redir.status_code, 302)
+        self.assertFalse(redir.headers["Location"].startswith("https://evil.example.com"))
+
+        redir_proto = self.client.post(
+            "/shipments/2/simulate",
+            data={"mode": "normal", "next": "//evil.example.com"},
+            follow_redirects=False,
+        )
+        self.assertEqual(redir_proto.status_code, 302)
+        self.assertNotIn("//evil.example.com", redir_proto.headers["Location"])
+
+        # 4. Chart API returns latest 20 readings (not oldest 20)
+        conn = get_db_connection(self.db_path)
+        for i in range(25):
+            record_sensor_reading(
+                conn,
+                2,
+                2.0 + (i * 0.1),
+                50.0,
+                recorded_at=f"2026-12-04 10:{i:02d}:00",
+            )
+        conn.commit()
+        conn.close()
+
+        chart_json = self.client.get(
+            "/api/dashboard/temperature-chart?shipment_id=2"
+        ).get_json()
+        self.assertEqual(len(chart_json["temperatures"]), 20)
+        self.assertAlmostEqual(chart_json["temperatures"][-1], 4.4, places=1)
+
+        # 5. CSV formula injection neutralization while preserving negative numbers
+        self.client.post(
+            "/suppliers/add",
+            data={
+                "name": "=CMD|'/C calc'!A0",
+                "contact_person": "Test",
+                "phone": "12345",
+                "email": "csv@test.in",
+                "city": "Pune",
+            },
+            follow_redirects=True,
+        )
+        conn = get_db_connection(self.db_path)
+        bad_sup_id = conn.execute(
+            "SELECT id FROM suppliers WHERE email = 'csv@test.in'"
+        ).fetchone()["id"]
+        conn.close()
+
+        self.client.post(
+            "/shipments/add",
+            data={
+                "supplier_id": str(bad_sup_id),
+                "warehouse_id": "2",
+                "vehicle_id": "3",
+                "product_name": "+FormulaCargo",
+                "quantity": "10",
+                "unit": "Boxes",
+                "dispatch_date": "2026-12-03",
+                "expected_delivery_date": "2026-12-05",
+                "min_temp": "-20.0",
+                "max_temp": "-15.0",
+                "min_humidity": "20",
+                "max_humidity": "45",
+            },
+            follow_redirects=True,
+        )
+        csv_text = self.client.get("/reports/export?filter=all").data.decode("utf-8")
+        self.assertIn("'=CMD|'/C calc'!A0", csv_text)
+        self.assertIn("'+FormulaCargo", csv_text)
+        self.assertIn("-20.0 to -15.0", csv_text)
+
+        # 6. Deleting non-existent supplier gives not-found feedback
+        missing_del = self.client.post("/suppliers/9999/delete", follow_redirects=True)
+        self.assertIn(b"not found", missing_del.data)
+
     def test_404_error_handler(self):
         resp = self.client.get("/nonexistent-route")
         self.assertEqual(resp.status_code, 404)

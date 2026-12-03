@@ -53,6 +53,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       fetch(url)
         .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
           return res.json();
         })
         .then(function (data) {
@@ -134,6 +135,9 @@ document.addEventListener("DOMContentLoaded", function () {
               },
             },
           });
+        })
+        .catch(function (err) {
+          console.error("Dashboard chart error:", err);
         });
     }
 
@@ -178,6 +182,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var shipmentId = detailCanvas.getAttribute("data-shipment-id");
     fetch("/api/shipments/" + shipmentId + "/readings")
       .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
       })
       .then(function (data) {
@@ -265,6 +270,9 @@ document.addEventListener("DOMContentLoaded", function () {
             },
           },
         });
+      })
+      .catch(function (err) {
+        console.error("Shipment condition chart error:", err);
       });
   }
 });
